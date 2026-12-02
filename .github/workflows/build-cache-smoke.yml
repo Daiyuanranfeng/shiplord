@@ -1,0 +1,42 @@
+name: Shiplord build cache smoke test
+on:
+  push:
+    branches: [test/build-cache-smoke]
+permissions:
+  contents: read
+jobs:
+  cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read cache inputs from the rendered workflow
+        id: rendered
+        env:
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          import os
+          from tests.test_workflow import REF, manifest, parse
+          from shiplord.workflow import render_deploy_workflow
+
+          workflow = parse(render_deploy_workflow(manifest(), tooling_ref=REF))
+          build = next(step for step in workflow['jobs']['build']['steps'] if step.get('id') == 'build-push')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              for name in ('cache-from', 'cache-to'):
+                  print(f'{name}={build["with"][name]}', file=output)
+          PY
+          mkdir cache-fixture
+          printf 'FROM scratch\nCOPY payload.txt /payload.txt\n' > cache-fixture/Dockerfile
+          printf 'shiplord cache smoke test\n' > cache-fixture/payload.txt
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build test image
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: cache-fixture
+          push: false
+          platforms: linux/amd64
+          cache-from: ${{ steps.rendered.outputs.cache-from }}
+          cache-to: ${{ steps.rendered.outputs.cache-to }}
